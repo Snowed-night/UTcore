@@ -1,4 +1,5 @@
 //!Implementation of [`Processor`] and Intersection of control flow
+//! 保存当前任务的上下文和计费起点，负责切入任务和结算用时。
 //!
 //! Here, the continuous operation of user apps in CPU is maintained,
 //! the current running state of CPU is recorded,
@@ -8,6 +9,7 @@ use super::__switch;
 use super::{fetch_task, TaskStatus};
 use super::{TaskContext, TaskControlBlock};
 use crate::sync::UPSafeCell;
+use crate::timer::get_time_us;
 use crate::trap::TrapContext;
 use alloc::sync::Arc;
 use lazy_static::*;
@@ -19,6 +21,9 @@ pub struct Processor {
 
     ///The basic control flow of each core, helping to select and switch process
     idle_task_cx: TaskContext,
+
+    // 记录当前任务计费起点，用于计算本轮消耗时间。
+    run_started_us: Option<usize>,
 }
 
 impl Processor {
@@ -27,6 +32,7 @@ impl Processor {
         Self {
             current: None,
             idle_task_cx: TaskContext::zero_init(),
+            run_started_us: None,
         }
     }
 
@@ -37,6 +43,7 @@ impl Processor {
 
     ///Get current task in moving semanteme
     pub fn take_current(&mut self) -> Option<Arc<TaskControlBlock>> {
+        self.run_started_us = None;
         self.current.take()
     }
 
@@ -65,6 +72,7 @@ pub fn run_tasks() {
             drop(task_inner);
             // release coming task TCB manually
             processor.current = Some(task);
+            processor.run_started_us = Some(get_time_us());
             // release processor manually
             drop(processor);
             unsafe {
@@ -84,6 +92,20 @@ pub fn take_current_task() -> Option<Arc<TaskControlBlock>> {
 /// Get a copy of the current task
 pub fn current_task() -> Option<Arc<TaskControlBlock>> {
     PROCESSOR.exclusive_access().current()
+}
+
+/// 扣除当前任务本轮用时，返回配额是否耗尽。
+pub(super) fn charge_current(now: usize) -> bool {
+    let mut processor = PROCESSOR.exclusive_access();
+    let started = processor.run_started_us.take().unwrap();
+    let mut inner = processor.current.as_ref().unwrap().inner_exclusive_access();
+    inner.remaining_us = inner.remaining_us.saturating_sub(now.saturating_sub(started));
+    inner.remaining_us == 0
+}
+
+/// 当前任务继续运行时，从调度检查结束后重新计时。
+pub(super) fn restart_accounting() {
+    PROCESSOR.exclusive_access().run_started_us = Some(get_time_us());
 }
 
 /// Get the current user token(addr of page table)

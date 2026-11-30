@@ -123,6 +123,7 @@ pub fn sys_get_time(ts: *mut TimeVal, _tz: usize) -> isize {
 }
 
 /// Map anonymous user pages.
+/// 在指定的空闲虚拟地址范围建立映射，并指定读、写、执行权限。
 pub fn sys_mmap(start: usize, len: usize, prot: usize) -> isize {
     let task = current_task().unwrap();
     let mut inner = task.inner_exclusive_access();
@@ -155,6 +156,7 @@ pub fn sys_sbrk(size: i32) -> isize {
 }
 
 /// Create a child process from an embedded executable.
+/// 从内置 ELF 创建子进程并加入进程运行就绪队列。
 pub fn sys_spawn(path: *const u8) -> isize {
     let Some(name) = read_user_cstr(current_user_token(), path, MAX_PATH_LEN) else {
         return -1;
@@ -175,7 +177,8 @@ pub fn sys_spawn(path: *const u8) -> isize {
     pid as isize
 }
 
-/// Set the current process priority.
+/// 写入当前进程的原 Stride 权重，保留系统调用接口。
+/// MLFQ 按队列层级和剩余配额调度。
 pub fn sys_set_priority(priority: isize) -> isize {
     if priority < 2 {
         return -1;

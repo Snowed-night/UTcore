@@ -17,7 +17,8 @@ mod context;
 use crate::config::{TRAMPOLINE, TRAP_CONTEXT_BASE};
 use crate::syscall::syscall;
 use crate::task::{
-    current_trap_cx, current_user_token, exit_current_and_run_next, suspend_current_and_run_next,
+    current_trap_cx, current_user_token, exit_current_and_run_next, reschedule_current,
+    RescheduleReason,
 };
 use crate::timer::set_next_trigger;
 use core::arch::{asm, global_asm};
@@ -96,7 +97,8 @@ pub fn trap_handler() -> ! {
         }
         Trap::Interrupt(Interrupt::SupervisorTimer) => {
             set_next_trigger();
-            suspend_current_and_run_next();
+            // 定期检查当前任务的配额和调度优先级。
+            reschedule_current(RescheduleReason::Timer);
         }
         _ => {
             panic!(
